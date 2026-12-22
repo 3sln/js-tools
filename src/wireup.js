@@ -25,7 +25,7 @@ import { encodePath } from './util.js';
 
 const literal = (v) => JSON.stringify(v);
 
-export function wireupSource({ imports, css = [], module = null, name = '' }) {
+export function wireupSource({ imports, scopes, css = [], module = null, name = '' }) {
   const id = literal(name || 'default');
   const lines = [];
 
@@ -48,7 +48,7 @@ export function wireupSource({ imports, css = [], module = null, name = '' }) {
   // Embedded as a JS object literal and stringified at load, rather than as a
   // JSON string literal inside a JS string: no double escaping, and nothing to
   // get wrong about `</script>` if this ever ends up inlined.
-  lines.push(`  map.textContent = JSON.stringify(${literal({ imports })});`);
+  lines.push(`  map.textContent = JSON.stringify(${literal({ imports, scopes })});`);
   lines.push('  if (nonce) map.nonce = nonce;');
   lines.push('  head.appendChild(map);');
 

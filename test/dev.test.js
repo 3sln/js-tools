@@ -1,3 +1,6 @@
+import { cpSync, readFileSync, symlinkSync } from 'node:fs';
+import { join } from 'node:path';
+import { build } from '../src/build.js';
 import { afterEach, describe, expect, it } from 'bun:test';
 import { startDevServer } from '@web/dev-server';
 import { devServerConfig } from '../src/dev/server.js';
@@ -90,4 +93,72 @@ describe('dev server', () => {
     expect(body).toContain('"esm-dep"');
     expect(body).toContain('"../shared/util.js"');
   });
+});
+
+describe('private package imports', () => {
+  it('keeps aliases local, respects condition order and reuses converted dependencies', async () => {
+    const { importMap } = await serve({
+      'node_modules/esm-dep/package.json': JSON.stringify({
+        type: 'module',
+        imports: {
+          '#dev': { browser: { default: './index.js', development: './other.js' } },
+          '#legacy': 'cjs-dep',
+        },
+      }),
+      'node_modules/esm-dep/other.js': 'export default 1;',
+      'node_modules/other/package.json': JSON.stringify({
+        type: 'module', imports: { '#dev': './other.js' },
+      }),
+      'node_modules/other/index.js': "export { default } from '#dev';",
+      'node_modules/other/other.js': 'export default 2;',
+    }, { dependencies: ['esm-dep', 'other', 'cjs-dep'] });
+    const { imports, scopes } = await importMap();
+    expect(scopes['/node_modules/esm-dep/']['#dev']).toBe(imports['esm-dep']);
+    expect(scopes['/node_modules/other/']['#dev']).toBe('/node_modules/other/other.js');
+    expect(scopes['/node_modules/esm-dep/']['#legacy']).toBe(imports['cjs-dep']);
+  });
+
+  for (const linked of [false, true]) {
+    it(`serves development source and bundles the default for a ${linked ? 'linked' : 'regular'} install`, async () => {
+      const dep = makeFixture({
+        'package.json': JSON.stringify({
+          name: 'probe', type: 'module',
+          imports: {
+            '#dev': { development: './on.js', default: './off.js' },
+            '#lib/*': { browser: './lib/*.js' },
+            '#lib/private': null,
+          },
+        }),
+        'index.js': "export { DEV } from '#dev'; export { util } from '#lib/util';",
+        'on.js': "export const DEV = 'development-only';",
+        'off.js': "export const DEV = 'production-only';",
+        'lib/util.js': 'export const util = 1;',
+      });
+      try {
+        const { root, get, importMap } = await serve({
+          'src/app/main.js': "import { DEV } from 'probe'; console.log(DEV);",
+        }, { dependencies: ['probe'] });
+        const dest = join(root, 'node_modules/probe');
+        if (linked) symlinkSync(dep.root, dest, 'dir');
+        else cpSync(dep.root, dest, { recursive: true });
+
+        const result = await build(baseConfig(root, { dependencies: ['probe'] }));
+        expect(result.imports.probe).toMatch(/^\/assets\/vendor\/probe-\w+\.js$/);
+        const bundle = readFileSync(join(root, 'dist', result.imports.probe), 'utf8');
+        expect(bundle).toContain('production-only');
+        expect(bundle).not.toContain('development-only');
+
+        const { imports, scopes } = await importMap();
+        expect(imports['#dev']).toBeUndefined();
+        expect(await (await get(imports.probe)).text()).toContain("'#dev'");
+        const scope = scopes['/node_modules/probe/'];
+        expect(scope['#dev']).toBe('/node_modules/probe/on.js');
+        expect(await (await get(scope['#dev'])).text()).toContain('development-only');
+        expect(scope['#lib/util']).toBe('/node_modules/probe/lib/util.js');
+        expect(scope['#lib/private']).toBeUndefined();
+      } finally {
+        dep.cleanup();
+      }
+    });
+  }
 });
