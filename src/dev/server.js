@@ -42,14 +42,14 @@ export function devServerConfig(rawConfig, overrides = {}) {
 
   const middleware = async (context, next) => {
     if (context.path.startsWith(VENDOR_PREFIX)) {
-      await vendor.ensure();
+      await vendor.ensure({ withScopes: false });
       context.url = CACHE_URL + context.path.slice(VENDOR_PREFIX.length) + (context.search || '');
       return next();
     }
 
     const name = wireupFor.get(context.path);
     if (name) {
-      const { imports } = await vendor.ensure();
+      const { imports, scopes } = await vendor.ensure();
       const entry = entries[name];
       context.type = 'application/javascript';
       // No caching: the map changes whenever a dependency does, and this is
@@ -57,7 +57,7 @@ export function devServerConfig(rawConfig, overrides = {}) {
       context.set('cache-control', 'no-store');
       context.body = wireupSource({
         name,
-        imports,
+        imports, scopes,
         css: entry.css ? [srcUrl(entry.css)] : [],
         module: srcUrl(entry.module),
       });

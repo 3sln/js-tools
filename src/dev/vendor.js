@@ -17,6 +17,7 @@ import { join, relative } from 'node:path';
 import { collectEntryPoints, isEsm, readPackage } from '../entry-points.js';
 import { bundleVendor } from '../vendor.js';
 import { digestOf, encodePath, posix } from '../util.js';
+import { packageScopes } from './package-imports.js';
 
 export const VENDOR_PREFIX = '/@vendor/';
 
@@ -41,7 +42,7 @@ export function vendorGraph(config) {
     }
   };
 
-  async function ensure() {
+  async function ensure({ withScopes = true } = {}) {
     const entries = collectEntryPoints({
       from: modulesFrom,
       dependencies,
@@ -53,26 +54,32 @@ export function vendorGraph(config) {
 
     const imports = {};
     const bundled = [];
+    const packages = new Map();
 
     for (const entry of entries) {
-      if (entry.wildcard) {
-        const url = urlUnderRoot(entry.dir);
-        if (url) imports[entry.specifier] = `${url}/`;
-        continue;
-      }
-      const url = urlUnderRoot(entry.file);
-      if (url && isEsm(readPackage(entry.pkgDir), entry.file)) {
-        imports[entry.specifier] = url;
-      } else {
+      const pkg = readPackage(entry.pkgDir);
+      const url = urlUnderRoot(entry.wildcard ? entry.dir : entry.file);
+      if (url && (entry.wildcard || isEsm(pkg, entry.file))) {
+        imports[entry.specifier] = entry.wildcard ? `${url}/` : url;
+        if (pkg.imports) packages.set(entry.pkgDir, pkg.imports);
+      } else if (!entry.wildcard) {
         bundled.push(entry);
       }
+    }
+
+    async function graph() {
+      const allImports = { ...imports, ...state.bundledImports };
+      const scopes = withScopes && packages.size
+        ? await packageScopes(packages, entries, allImports, urlUnderRoot)
+        : undefined;
+      return { ...state, scopes, imports: allImports };
     }
 
     // Rebuilt when a converted package changes on disk, so a linked dependency
     // being worked on does not need the server restarted.
     const key = digestOf(bundled.map((e) => `${e.specifier}@${e.version}:${stamp(e.file)}`));
     if (state && state.key === key) {
-      return { ...state, imports: { ...imports, ...state.bundledImports } };
+      return graph();
     }
 
     const bundledImports = {};
@@ -96,7 +103,7 @@ export function vendorGraph(config) {
     }
 
     state = { key, bundledImports, cacheDir, converted: bundled.map((e) => e.specifier) };
-    return { ...state, imports: { ...imports, ...bundledImports } };
+    return graph();
   }
 
   return { ensure, cacheDir };

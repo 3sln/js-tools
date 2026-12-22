@@ -149,6 +149,12 @@ What the dev server does differently:
 - **ES module dependencies are served straight out of `node_modules`**, so a
   stack trace names the real file and a linked package is edited and reloaded
   like any other source.
+- **Private imports like `#dev` resolve inside their package** through import
+  map scopes. For installed and linked ESM alike, esbuild resolves
+  `package.json` imports with the browser and development conditions active.
+  A wildcard needs concrete map keys, so the server collects literal imports
+  and re-exports from the package's `.js` and `.mjs` files. Computed names
+  matching only a wildcard cannot be inferred.
 - **Everything else is converted by esbuild and cached** under
   `node_modules/.cache/3sln-js-tools/`, served from `/@vendor/`. They are
   converted *together*, with splitting, and every directly-served ESM specifier

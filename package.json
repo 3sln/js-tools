@@ -45,6 +45,7 @@
   "dependencies": {
     "@web/dev-server": "^0.4.6",
     "@web/dev-server-hmr": "^0.1.4",
+    "es-module-lexer": "^1.7.0",
     "esbuild": "^0.28.1"
   },
   "devDependencies": {
